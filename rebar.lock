@@ -21,7 +21,7 @@
  {<<"cowlib">>,{pkg,<<"cowlib">>,<<"2.11.0">>},2},
  {<<"damsel">>,
   {git,"https://github.com/valitydev/damsel.git",
-       {ref,"700b33c2c37a70d810be9bffb958f4eb701692d3"}},
+       {ref,"eb8e30aaf9da5c7c732980e1d265ce2cb6bee83e"}},
   0},
  {<<"dmt_client">>,
   {git,"https://github.com/valitydev/dmt-client.git",

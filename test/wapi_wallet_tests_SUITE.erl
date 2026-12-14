@@ -266,16 +266,6 @@ mock_party_management(ExistingAccountID, C) ->
     _ = wapi_ct_helper:mock_services(
         [
             {party_management, fun
-                ('ComputeRoutingRuleset', {#domain_RoutingRulesetRef{id = 100}, _V, _Varset}) ->
-                    Allowed = {constant, true},
-                    {ok, #domain_RoutingRuleset{
-                        name = <<"both">>,
-                        decisions =
-                            {candidates, [
-                                #domain_RoutingCandidate{allowed = Allowed, terminal = #domain_TerminalRef{id = 10}},
-                                #domain_RoutingCandidate{allowed = Allowed, terminal = #domain_TerminalRef{id = 20}}
-                            ]}
-                    }};
                 ('GetAccountState', {_, AccountID, ?INTEGER}) when AccountID =:= ExistingAccountID ->
                     {ok, #payproc_AccountState{
                         account_id = AccountID,
