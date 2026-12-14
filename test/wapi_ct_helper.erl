@@ -193,6 +193,36 @@ start_app({dmt_client = AppName, SupPid}) ->
     Provider21 = mk_provider_object(21, Allowed, Allowed),
 
     PiObject = mk_pi_object(1, 100, 101),
+    %% Withdrawals of the wallet go to ruleset 102, where terminal 20 depends on the withdrawal
+    PoliciesObject = mk_routing_rules_object(100, #domain_RoutingRuleset{
+        name = <<"policies">>,
+        entries = [
+            #domain_RoutingEntry{
+                allowed =
+                    {condition,
+                        {party, #domain_PartyCondition{
+                            party_ref = #domain_PartyConfigRef{id = ?STRING},
+                            definition = {wallet_is, ?WALLET_ID_OK}
+                        }}},
+                target = {ruleset, #domain_RoutingRulesetRef{id = 102}}
+            },
+            #domain_RoutingEntry{
+                allowed = {constant, false},
+                target = {terminal, #domain_TerminalRef{id = 30}}
+            }
+        ]
+    }),
+    WalletPoliciesObject = mk_routing_rules_object(102, #domain_RoutingRuleset{
+        name = <<"wallet">>,
+        decisions =
+            {candidates, [
+                #domain_RoutingCandidate{allowed = Allowed, terminal = #domain_TerminalRef{id = 10}},
+                #domain_RoutingCandidate{
+                    allowed = {condition, {currency_is, CurrencyRef}},
+                    terminal = #domain_TerminalRef{id = 20}
+                }
+            ]}
+    }),
     DomainConfigClient = fun
         ('CheckoutObjectWithReferences', {{version, V}, {party_config, #domain_PartyConfigRef{id = ?STRING}}}) ->
             {ok, #domain_conf_v2_VersionedObjectWithReferences{
@@ -227,6 +257,10 @@ start_app({dmt_client = AppName, SupPid}) ->
             {ok, mk_versioned_object(provider, Provider11, V)};
         ('CheckoutObject', {{version, V}, {provider, #domain_ProviderRef{id = 21}}}) ->
             {ok, mk_versioned_object(provider, Provider21, V)};
+        ('CheckoutObject', {{version, V}, {routing_rules, #domain_RoutingRulesetRef{id = 100}}}) ->
+            {ok, mk_versioned_object(routing_rules, PoliciesObject, V)};
+        ('CheckoutObject', {{version, V}, {routing_rules, #domain_RoutingRulesetRef{id = 102}}}) ->
+            {ok, mk_versioned_object(routing_rules, WalletPoliciesObject, V)};
         ('CheckoutObject', _) ->
             woody_error:raise(business, #domain_conf_v2_ObjectNotFound{})
     end,
@@ -501,6 +535,9 @@ mk_wallet_config(WalletRefId, PiId) ->
             party_ref = #domain_PartyConfigRef{id = ?STRING}
         }
     }.
+
+mk_routing_rules_object(ID, RuleSet) ->
+    #domain_RoutingRulesObject{ref = #domain_RoutingRulesetRef{id = ID}, data = RuleSet}.
 
 %% Provider helper: ProviderRefId, Allow, GlobalAllow
 mk_provider_object(ProvId, Allow, GlobalAllow) ->

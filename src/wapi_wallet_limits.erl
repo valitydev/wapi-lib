@@ -5,18 +5,16 @@
 % - exclusive bounds are treated as inclusive (strictness lost)
 % - gaps in intervals are not preserved when merging
 % - terminals with withdrawal cash_limit=decisions are ignored (no provider fallback)
-% - candidate terminals with allowed=false are ignored
+% - terminals come from the withdrawal routing rules of the payment institution, see
+%   wapi_routing_rules: every terminal a withdrawal of the wallet may be routed to counts
 %
 
 -include_lib("damsel/include/dmsl_domain_thrift.hrl").
--include_lib("damsel/include/dmsl_payproc_thrift.hrl").
 
--export([get_wallet_limits/3]).
+-export([get_wallet_limits/2]).
 
--type handler_context() :: wapi_handler_utils:handler_context().
-
--spec get_wallet_limits(binary(), binary(), handler_context()) -> {ok, [map()]} | {error, {wallet, notfound}}.
-get_wallet_limits(PartyID, WalletID, Context) ->
+-spec get_wallet_limits(binary(), binary()) -> {ok, [map()]} | {error, {wallet, notfound}}.
+get_wallet_limits(PartyID, WalletID) ->
     case get_wallet_config(PartyID, WalletID) of
         {error, notfound} ->
             {error, {wallet, notfound}};
@@ -30,8 +28,7 @@ get_wallet_limits(PartyID, WalletID, Context) ->
                 WalletConfig#domain_WalletConfig.payment_institution,
                 PartyID,
                 WalletID,
-                Revision,
-                Context
+                Revision
             ),
             TermLimit = aggregate_terminal_limits(TerminalRefs, Currency, Revision),
             EffectiveLimit = intersect_optional(WithdrawalLimit, TermLimit),
@@ -83,47 +80,14 @@ extract_withdrawal_limit(#domain_TermSet{wallets = Wallets}, Currency) ->
             range_from_selector(CashLimitSelector, Currency)
     end.
 
-get_withdrawal_terminal_refs(PiRef, PartyID, WalletID, Revision, Context) ->
+get_withdrawal_terminal_refs(PiRef, PartyID, WalletID, Revision) ->
     case wapi_domain_backend:get_object(Revision, {payment_institution, PiRef}) of
-        {ok, #domain_PaymentInstitution{withdrawal_routing_rules = RulesetRef}} ->
-            case compute_routing_ruleset(RulesetRef, PartyID, WalletID, Revision, Context) of
-                {ok, #domain_RoutingRuleset{decisions = {candidates, Candidates}}} ->
-                    AllowedCandidates = [
-                        C#domain_RoutingCandidate.terminal
-                     || C <- Candidates,
-                        predicate_allowed(C#domain_RoutingCandidate.allowed)
-                    ],
-                    lists:usort(AllowedCandidates);
-                _ ->
-                    []
-            end;
+        {ok, #domain_PaymentInstitution{withdrawal_routing_rules = #domain_RoutingRules{policies = RuleSetRef}}} ->
+            VS = #{party_ref => #domain_PartyConfigRef{id = PartyID}, wallet_id => WalletID},
+            GetObject = fun(Ref) -> wapi_domain_backend:get_object(Revision, Ref) end,
+            wapi_routing_rules:reachable_terminals(RuleSetRef, VS, GetObject);
         _ ->
             []
-    end.
-
-compute_routing_ruleset(undefined, _PartyID, _WalletID, _Revision, _Context) ->
-    undefined;
-compute_routing_ruleset(
-    #domain_RoutingRules{policies = RulesetRef},
-    PartyID,
-    WalletID,
-    Revision,
-    Context
-) ->
-    Varset = #payproc_Varset{
-        party_ref = #domain_PartyConfigRef{id = PartyID},
-        wallet_id = WalletID
-    },
-    case
-        wapi_handler_utils:service_call(
-            {party_management, 'ComputeRoutingRuleset', {RulesetRef, Revision, Varset}},
-            Context
-        )
-    of
-        {ok, #domain_RoutingRuleset{} = Ruleset} ->
-            {ok, Ruleset};
-        _ ->
-            undefined
     end.
 
 aggregate_terminal_limits([], _Currency, _Revision) ->

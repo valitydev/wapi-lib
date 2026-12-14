@@ -136,7 +136,7 @@ prepare('GetWalletCashLimits' = OperationID, #{'walletID' := WalletID} = Req0, C
         {ok, Resolution}
     end,
     Process = fun() ->
-        case wapi_wallet_limits:get_wallet_limits(PartyID, WalletID, Context) of
+        case wapi_wallet_limits:get_wallet_limits(PartyID, WalletID) of
             {ok, Limits} ->
                 wapi_handler_utils:reply_ok(200, Limits);
             {error, {wallet, notfound}} ->
