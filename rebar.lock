@@ -33,7 +33,7 @@
   0},
  {<<"fistful_proto">>,
   {git,"https://github.com/valitydev/fistful-proto.git",
-       {ref,"49fa49358c9ac44b6c64c960565b127c83677ab2"}},
+       {ref,"b3c96ec494d141e11cc1ef7300ee2fbdb4e63b3c"}},
   0},
  {<<"fistful_reporter_proto">>,
   {git,"https://github.com/valitydev/fistful-reporter-proto.git",

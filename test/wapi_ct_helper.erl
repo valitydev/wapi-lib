@@ -103,6 +103,9 @@ init_suite(Module, Config) ->
     {ok, _} = supervisor:start_child(
         SupPid, wapi_ct_helper_swagger_server:child_spec(#{wallet => {wapi_ct_helper_handler, #{}}})
     ),
+    {ok, _} = supervisor:start_child(
+        SupPid, wapi_ct_helper_woody_wrapper:child_spec()
+    ),
     UacConfig = maps:merge(
         #{
             jwt => #{
