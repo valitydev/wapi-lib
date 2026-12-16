@@ -50,6 +50,7 @@
 -export([decode_resource/1]).
 -export([tokenize_resource/1]).
 -export([get_entity_owner/2]).
+-export([gen_sequence_id/4]).
 
 %% Pipeline
 
@@ -79,7 +80,11 @@ gen_id_by_type(Type, IdempotentKey, Hash, Context) ->
 %@TODO: Bring back later
 %gen_snowflake_id(_Type, IdempotentKey, Hash, #{woody_context := WoodyCtx}) ->
 %    bender_client:gen_snowflake(IdempotentKey, Hash, WoodyCtx).
+-spec gen_sequence_id(gen_type(), binary(), hash(), handler_context() | woody_context:ctx()) ->
+    {ok, id()} | {error, {external_id_conflict, id()}}.
 gen_sequence_id(Type, IdempotentKey, Hash, #{woody_context := WoodyCtx}) ->
+    gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx);
+gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx) ->
     BinType = atom_to_binary(Type, utf8),
     BenderCtx = #{
         <<"version">> => ?BENDER_SCHEMA_VER1,
