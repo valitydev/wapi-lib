@@ -4,12 +4,14 @@
 -include_lib("common_test/include/ct.hrl").
 
 -include_lib("wapi_wallet_dummy_data.hrl").
+-include_lib("wapi_bouncer_data.hrl").
 
 -include_lib("fistful_proto/include/fistful_fistful_base_thrift.hrl").
 -include_lib("fistful_proto/include/fistful_fistful_thrift.hrl").
 -include_lib("fistful_proto/include/fistful_account_thrift.hrl").
 -include_lib("fistful_proto/include/fistful_destination_thrift.hrl").
 -include_lib("fistful_proto/include/fistful_wthd_thrift.hrl").
+-include_lib("fistful_proto/include/fistful_wthd_status_thrift.hrl").
 -include_lib("fistful_proto/include/fistful_cashflow_thrift.hrl").
 -include_lib("tds_proto/include/tds_storage_thrift.hrl").
 -include_lib("fistful_proto/include/fistful_wgw_thrift.hrl").
@@ -23,6 +25,11 @@
 -export([end_per_suite/1]).
 -export([init_per_testcase/2]).
 -export([end_per_testcase/2]).
+
+-export([destination_thrift_create_rest_get_test/1]).
+-export([destination_rest_create_thrift_get_test/1]).
+-export([withdrawal_thrift_create_rest_get_test/1]).
+-export([withdrawal_rest_create_thrift_get_test/1]).
 
 -export([create_destination_ok_test/1]).
 -export([create_destination_fail_external_id_conflict_test/1]).
@@ -63,12 +70,16 @@ all() ->
 groups() ->
     [
         {destination, [], [
+            destination_thrift_create_rest_get_test,
+            destination_rest_create_thrift_get_test,
             create_destination_ok_test,
             create_destination_fail_external_id_conflict_test,
             create_destination_fail_party_notfound_test,
             get_destination_fail_notfound_test
         ]},
         {withdrawal, [], [
+            withdrawal_thrift_create_rest_get_test,
+            withdrawal_rest_create_thrift_get_test,
             create_withdrawal_ok_test,
             create_withdrawal_optional_absent_ok_test,
             create_withdrawal_fail_external_id_conflict_test,
@@ -100,7 +111,8 @@ end_per_suite(C) ->
 init_per_group(_, Config) ->
     Party = genlib:bsuuid(),
     GroupSup = wapi_ct_helper:start_mocked_service_sup(?MODULE),
-    [{group_test_sup, GroupSup}, {party, Party} | Config].
+    _ = wapi_ct_helper_token_keeper:mock_api_key_token(Party, GroupSup),
+    [{group_test_sup, GroupSup}, {context, wapi_ct_helper:get_context(?API_TOKEN)}, {party, Party} | Config].
 
 -spec end_per_group(group_name(), config()) -> _.
 end_per_group(_Group, C) ->
@@ -135,6 +147,269 @@ lechiffre_child_spec(Config) ->
     lechiffre:child_spec(lechiffre, LechiffreOpts).
 
 %%%
+
+-spec destination_thrift_create_rest_get_test(config()) -> _.
+destination_thrift_create_rest_get_test(C) ->
+    PartyID = ?config(party, C),
+    Params = generate_destination_params(PartyID, <<"Cross-transport destination">>, generate_resource(bank_card)),
+    ID = uniq(),
+    _ = mock_cross_transport(destination, ID, C),
+    {ok, #destination_DestinationState{id = ID}} = create_destination_call(Params),
+    _ = wapi_ct_helper_bouncer:mock_assert_destination_op_ctx(<<"GetDestination">>, ID, PartyID, C),
+    {ok, Result} = call_api(
+        fun swag_client_wallet_withdrawals_api:get_destination/3,
+        #{binding => #{<<"destinationID">> => ID}},
+        ?config(context, C)
+    ),
+    {bank_card, #fistful_base_ResourceBankCard{bank_card = Card}} = Params#wgw_DestinationParams.resource,
+    ?assertMatch(
+        #{
+            <<"id">> := ID,
+            <<"party">> := PartyID,
+            <<"name">> := <<"Cross-transport destination">>,
+            <<"realm">> := <<"Test">>,
+            <<"currency">> := <<"RUB">>,
+            <<"externalID">> := ?STRING,
+            <<"isBlocked">> := false,
+            <<"createdAt">> := ?TIMESTAMP,
+            <<"metadata">> := #{<<"key">> := <<"val">>}
+        },
+        Result
+    ),
+    ?assertEqual(
+        #{
+            <<"type">> => <<"BankCardDestinationResource">>,
+            <<"token">> => Card#fistful_base_BankCard.token,
+            <<"bin">> => <<"424242">>,
+            <<"lastDigits">> => <<"4242">>
+        },
+        maps:get(<<"resource">>, Result)
+    ).
+
+-spec destination_rest_create_thrift_get_test(config()) -> _.
+destination_rest_create_thrift_get_test(C) ->
+    PartyID = ?config(party, C),
+    ID = uniq(),
+    Resource = generate_resource(bank_card),
+    {bank_card, #fistful_base_ResourceBankCard{bank_card = Card}} = Resource,
+    Metadata = #{<<"order">> => <<"destination-order">>, <<"attempt">> => 2},
+    _ = mock_cross_transport(destination, ID, C),
+    _ = wapi_ct_helper_bouncer:mock_assert_party_op_ctx(<<"CreateDestination">>, PartyID, C),
+    {ok, #{<<"id">> := ID}} = call_api(
+        fun swag_client_wallet_withdrawals_api:create_destination/3,
+        #{
+            body => #{
+                <<"party">> => PartyID,
+                <<"name">> => <<"REST destination">>,
+                <<"realm">> => <<"Test">>,
+                <<"currency">> => <<"RUB">>,
+                <<"externalID">> => <<"destination-external-id">>,
+                <<"metadata">> => Metadata,
+                <<"resource">> => #{
+                    <<"type">> => <<"BankCardDestinationResource">>,
+                    <<"token">> => wapi_crypto:create_resource_token({bank_card, Card}, undefined)
+                },
+                <<"additionalAuthData">> => #{
+                    <<"type">> => <<"SenderReceiverDestinationAuthData">>,
+                    <<"senderToken">> => <<"sender">>,
+                    <<"receiverToken">> => <<"receiver">>
+                }
+            }
+        },
+        ?config(context, C)
+    ),
+    {ok, Destination} = get_destination_call(ID),
+    ?assertMatch(
+        #destination_DestinationState{
+            id = ID,
+            party_id = PartyID,
+            name = <<"REST destination">>,
+            realm = test,
+            account = #account_Account{
+                party_id = PartyID,
+                currency = #fistful_base_CurrencyRef{symbolic_code = <<"RUB">>},
+                realm = test
+            },
+            resource = Resource,
+            external_id = <<"destination-external-id">>,
+            blocking = unblocked,
+            created_at = ?TIMESTAMP,
+            auth_data =
+                {sender_receiver, #destination_SenderReceiverAuthData{
+                    sender = <<"sender">>, receiver = <<"receiver">>
+                }}
+        },
+        Destination
+    ),
+    ?assertEqual(
+        #{<<"wapi">> => #{<<"metadata">> => Metadata}},
+        wapi_codec:unmarshal(context, Destination#destination_DestinationState.context)
+    ).
+
+-spec withdrawal_thrift_create_rest_get_test(config()) -> _.
+withdrawal_thrift_create_rest_get_test(C) ->
+    PartyID = ?config(party, C),
+    Metadata = #{<<"order">> => <<"withdrawal-order">>, <<"attempt">> => 2},
+    Params0 = generate_withdrawal_params(PartyID),
+    Params = Params0#wgw_WithdrawalParams{metadata = wapi_codec:marshal(context, Metadata)},
+    ID = uniq(),
+    _ = mock_cross_transport(withdrawal, ID, C),
+    {ok, #wthd_WithdrawalState{id = ID}} = create_withdrawal_call(Params),
+    _ = wapi_ct_helper_bouncer:mock_assert_withdrawal_op_ctx(<<"GetWithdrawal">>, ID, PartyID, C),
+    {ok, Result} = call_api(
+        fun swag_client_wallet_withdrawals_api:get_withdrawal/3,
+        #{binding => #{<<"withdrawalID">> => ID}},
+        ?config(context, C)
+    ),
+    ?assertMatch(
+        #{
+            <<"id">> := ID,
+            <<"party">> := PartyID,
+            <<"wallet">> := <<"wallet-id">>,
+            <<"destination">> := <<"destination-id">>,
+            <<"externalID">> := <<"withdrawal-external-id">>,
+            <<"body">> := #{<<"amount">> := ?INTEGER, <<"currency">> := ?RUB},
+            <<"status">> := <<"Pending">>,
+            <<"createdAt">> := ?TIMESTAMP,
+            <<"metadata">> := Metadata,
+            <<"contactInfo">> := #{<<"email">> := ?VALID_EMAIL, <<"phoneNumber">> := <<"+79991234567">>}
+        },
+        Result
+    ).
+
+-spec withdrawal_rest_create_thrift_get_test(config()) -> _.
+withdrawal_rest_create_thrift_get_test(C) ->
+    PartyID = ?config(party, C),
+    ID = uniq(),
+    Metadata = #{<<"order">> => <<"rest-withdrawal-order">>, <<"attempt">> => 3},
+    _ = mock_cross_transport(withdrawal, ID, C),
+    _ = wapi_ct_helper_bouncer:mock_assert_generic_op_ctx(
+        [{destination, ?STRING, PartyID}, {wallet, ?STRING, ?STRING}],
+        ?CTX_WAPI(#ctx_v1_WalletAPIOperation{
+            id = <<"CreateWithdrawal">>, destination = ?STRING, wallet = ?STRING
+        }),
+        C
+    ),
+    {ok, #{<<"id">> := ID}} = call_api(
+        fun swag_client_wallet_withdrawals_api:create_withdrawal/3,
+        #{
+            body => #{
+                <<"party">> => PartyID,
+                <<"wallet">> => ?STRING,
+                <<"destination">> => ?STRING,
+                <<"body">> => #{<<"amount">> => ?INTEGER, <<"currency">> => ?RUB},
+                <<"externalID">> => <<"rest-withdrawal-external-id">>,
+                <<"metadata">> => Metadata,
+                <<"contactInfo">> => #{<<"email">> => ?VALID_EMAIL, <<"phoneNumber">> => <<"+79991234567">>},
+                <<"clientInfo">> => #{<<"ip">> => <<"192.0.2.1">>, <<"fingerprint">> => <<"rest-client">>}
+            }
+        },
+        ?config(context, C)
+    ),
+    {ok, Withdrawal} = get_withdrawal_call(ID),
+    ?assertMatch(
+        #wthd_WithdrawalState{
+            id = ID,
+            party_id = PartyID,
+            wallet_id = ?STRING,
+            destination_id = ?STRING,
+            body = ?CASH,
+            external_id = <<"rest-withdrawal-external-id">>,
+            status = {pending, #wthd_status_Pending{}},
+            created_at = ?TIMESTAMP,
+            contact_info = #fistful_base_ContactInfo{email = ?VALID_EMAIL, phone_number = <<"+79991234567">>},
+            client_info = #fistful_base_ClientInfo{ip_address = <<"192.0.2.1">>, fingerprint = <<"rest-client">>}
+        },
+        Withdrawal
+    ),
+    ?assertEqual(Metadata, wapi_codec:unmarshal(context, Withdrawal#wthd_WithdrawalState.metadata)),
+    ?assertEqual(
+        #{<<"wapi">> => #{<<"metadata">> => Metadata}},
+        wapi_codec:unmarshal(context, Withdrawal#wthd_WithdrawalState.context)
+    ).
+
+-spec call_api(function(), map(), wapi_client_lib:context()) -> {ok, term()} | {error, term()}.
+call_api(F, Params, Context) ->
+    {Url, PreparedParams, Opts} = wapi_client_lib:make_request(Context, Params),
+    Response = F(Url, PreparedParams, Opts),
+    wapi_client_lib:handle_response(Response).
+
+mock_cross_transport(Type, ID, C) ->
+    %% The testcase owns the table, not a short-lived Woody request process.
+    Table = ets:new(?MODULE, [set, public]),
+    {Service, NotFound, BuildState, ExtraServices} =
+        case Type of
+            destination ->
+                {fistful_destination, #fistful_DestinationNotFound{}, fun destination_from_create/2, []};
+            withdrawal ->
+                PartyID = ?config(party, C),
+                Destination = generate_destination(PartyID, generate_resource(bank_card), generate_context(PartyID)),
+                {fistful_withdrawal, #fistful_WithdrawalNotFound{}, fun withdrawal_from_create/2, [
+                    {fistful_destination, fun('Get', {?STRING, #fistful_base_EventRange{}}) ->
+                        {ok, Destination}
+                    end}
+                ]}
+        end,
+    wapi_ct_helper:mock_services(
+        [
+            {bender, fun('GenerateID', _) -> {ok, #bender_GenerationResult{internal_id = ID}} end},
+            {Service, fun
+                ('Create', {Params, Context}) ->
+                    State = BuildState(Params, Context),
+                    ?assertEqual(ID, element(2, State)),
+                    true = ets:insert_new(Table, {ID, State}),
+                    {ok, State};
+                ('Get', {GetID, #fistful_base_EventRange{}}) when GetID =:= ID ->
+                    case ets:lookup(Table, GetID) of
+                        [] -> {throwing, NotFound};
+                        [{GetID, State}] -> {ok, State}
+                    end
+            end}
+            | ExtraServices
+        ],
+        C
+    ).
+
+destination_from_create(Params, Context) ->
+    #destination_DestinationState{
+        id = Params#destination_DestinationParams.id,
+        party_id = Params#destination_DestinationParams.party_id,
+        realm = Params#destination_DestinationParams.realm,
+        name = Params#destination_DestinationParams.name,
+        resource = Params#destination_DestinationParams.resource,
+        external_id = Params#destination_DestinationParams.external_id,
+        auth_data = Params#destination_DestinationParams.auth_data,
+        account = #account_Account{
+            account_id = ?INTEGER,
+            party_id = Params#destination_DestinationParams.party_id,
+            realm = Params#destination_DestinationParams.realm,
+            currency = #fistful_base_CurrencyRef{symbolic_code = Params#destination_DestinationParams.currency}
+        },
+        context = Context,
+        blocking = unblocked,
+        created_at = ?TIMESTAMP
+    }.
+
+withdrawal_from_create(Params, Context) ->
+    #wthd_WithdrawalState{
+        id = Params#wthd_WithdrawalParams.id,
+        party_id = Params#wthd_WithdrawalParams.party_id,
+        wallet_id = Params#wthd_WithdrawalParams.wallet_id,
+        destination_id = Params#wthd_WithdrawalParams.destination_id,
+        body = Params#wthd_WithdrawalParams.body,
+        external_id = Params#wthd_WithdrawalParams.external_id,
+        metadata = Params#wthd_WithdrawalParams.metadata,
+        contact_info = Params#wthd_WithdrawalParams.contact_info,
+        client_info = Params#wthd_WithdrawalParams.client_info,
+        client_identity = Params#wthd_WithdrawalParams.client_identity,
+        context = Context,
+        domain_revision = 123,
+        status = {pending, #wthd_status_Pending{}},
+        created_at = ?TIMESTAMP,
+        effective_final_cash_flow = #cashflow_FinalCashFlow{postings = []},
+        sessions = [],
+        adjustments = []
+    }.
 
 -spec create_destination_ok_test(config()) -> _.
 create_destination_ok_test(C) ->
@@ -498,7 +773,7 @@ generate_destination_params(PartyID, Name, Resource) ->
         currency = <<"RUB">>,
         resource = Resource,
         external_id = ?STRING,
-        %metadata = generate_context(PartyID),
+        metadata = generate_context(PartyID),
         auth_data =
             {sender_receiver, #destination_SenderReceiverAuthData{
                 sender = <<"SenderToken">>,

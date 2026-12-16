@@ -16,7 +16,6 @@ handle_function('CreateDestination', {Params}, WoodyCtx, _Opts) ->
     ExternalID = Params#wgw_DestinationParams.external_id,
     Metadata = Params#wgw_DestinationParams.metadata,
     maybe
-        %% TODO is_id_unknown???
         {ok, ID} ?= gen_id(destination, PartyID, ExternalID, Hash, WoodyCtx),
         MarshaledParams = #destination_DestinationParams{
             id = ID,
