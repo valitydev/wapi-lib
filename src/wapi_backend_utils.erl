@@ -51,6 +51,7 @@
 -export([tokenize_resource/1]).
 -export([get_entity_owner/2]).
 -export([gen_sequence_id/4]).
+-export([gen_sequence_id/5]).
 
 %% Pipeline
 
@@ -82,20 +83,25 @@ gen_id_by_type(Type, IdempotentKey, Hash, Context) ->
 %    bender_client:gen_snowflake(IdempotentKey, Hash, WoodyCtx).
 -spec gen_sequence_id(gen_type(), binary(), hash(), handler_context() | woody_context:ctx()) ->
     {ok, id()} | {error, {external_id_conflict, id()}}.
-gen_sequence_id(Type, IdempotentKey, Hash, #{woody_context := WoodyCtx}) ->
-    gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx);
-gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx) ->
+gen_sequence_id(Type, IdempotentKey, Hash, Context) ->
+    gen_sequence_id(Type, IdempotentKey, Hash, Context, ?BENDER_SCHEMA_VER1).
+
+-spec gen_sequence_id(gen_type(), binary(), hash(), handler_context() | woody_context:ctx(), integer()) ->
+    {ok, id()} | {error, {external_id_conflict, id()}}.
+gen_sequence_id(Type, IdempotentKey, Hash, #{woody_context := WoodyCtx}, BenderSchemaVersion) ->
+    gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx, BenderSchemaVersion);
+gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx, BenderSchemaVersion) ->
     BinType = atom_to_binary(Type, utf8),
     BenderCtx = #{
-        <<"version">> => ?BENDER_SCHEMA_VER1,
+        <<"version">> => BenderSchemaVersion,
         <<"params_hash">> => Hash
     },
     case bender_client:gen_sequence(IdempotentKey, BinType, WoodyCtx, BenderCtx) of
         {ok, ID} ->
             {ok, ID};
-        {ok, ID, #{<<"version">> := ?BENDER_SCHEMA_VER1, <<"params_hash">> := Hash}} ->
+        {ok, ID, #{<<"version">> := BenderSchemaVersion, <<"params_hash">> := Hash}} ->
             {ok, ID};
-        {ok, ID, #{<<"version">> := ?BENDER_SCHEMA_VER1, <<"params_hash">> := _}} ->
+        {ok, ID, #{<<"version">> := BenderSchemaVersion, <<"params_hash">> := _}} ->
             {error, {external_id_conflict, ID}}
     end.
 
