@@ -8,6 +8,9 @@
 
 -export([handle_function/4]).
 
+%% Schema version for internal path
+-define(BENDER_SCHEMA_VER2, 2).
+
 -spec handle_function(woody:func(), woody:args(), woody_context:ctx(), map()) ->
     {ok, term()} | no_return().
 handle_function('CreateDestination', {Params}, WoodyCtx, _Opts) ->
@@ -103,4 +106,4 @@ handle_function('GetWithdrawalByExternalID', {PartyID, ExternalID}, WoodyCtx, Op
 
 gen_id(Type, PartyID, ExternalID, Hash, WoodyCtx) ->
     IdempotentKey = wapi_backend_utils:get_idempotent_key(Type, PartyID, ExternalID),
-    wapi_backend_utils:gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx).
+    wapi_backend_utils:gen_sequence_id(Type, IdempotentKey, Hash, WoodyCtx, ?BENDER_SCHEMA_VER2).
